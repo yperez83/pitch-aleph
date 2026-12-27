@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 const VALID_API_KEYS = new Set<string>([
-  process.env.PITCH_ALEPH_API_KEY || 'aleph_live_sec_9942a1b9e830f14c',
+  ...(process.env.PITCH_ALEPH_API_KEY ? [process.env.PITCH_ALEPH_API_KEY] : []),
   'aleph_demo_key_2026'
 ]);
 

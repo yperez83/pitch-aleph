@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { Fixture, generateDailyUpcomingFixtures } from '@/lib/fixtures';
+import { Fixture, generateDailyUpcomingFixtures, evaluateFixturesEv } from '@/lib/fixtures';
 
 export type { Fixture };
 
@@ -43,87 +43,15 @@ const TickerTooltip = ({
   );
 };
 
-// Helper to generate dynamic upcoming fixture timestamps relative to now
-const getFutureUtcIso = (hoursFromNow: number) => {
-  const date = new Date(Date.now() + hoursFromNow * 3600 * 1000);
-  date.setUTCMinutes(0, 0, 0);
-  return date.toISOString();
-};
-
-// Default dynamic fixtures generated for today
-const DEFAULT_TICKER_FIXTURES: Fixture[] = generateDailyUpcomingFixtures();
-
-// Team Elo lookup table matching models/v1.1/elo_ratings.json + major European clubs
-const TEAM_ELO_BASELINE: Record<string, number> = {
-  Arsenal: 1840.5,
-  'Manchester City': 1920.2,
-  'Real Madrid': 1910.8,
-  Barcelona: 1875.4,
-  'Bayern Munich': 1880.0,
-  'Borussia Dortmund': 1785.1,
-  'Inter Milan': 1830.2,
-  Juventus: 1770.6,
-  'Paris Saint-Germain': 1850.0,
-  Marseille: 1735.4,
-  Liverpool: 1865.7,
-  Chelsea: 1795.3,
-  'Atlético Madrid': 1820.0,
-  'Bayer Leverkusen': 1835.0,
-  'Aston Villa': 1765.0,
-  Tottenham: 1775.0,
-  'AC Milan': 1790.0,
-  Napoli: 1780.0,
-  Newcastle: 1760.0,
-  Monaco: 1745.0,
-  'Sporting CP': 1755.0,
-  Benfica: 1750.0,
-  Atalanta: 1765.0,
-  'RB Leipzig': 1770.0,
-  'Real Sociedad': 1740.0,
-  'Athletic Bilbao': 1750.0,
-  Roma: 1755.0,
-  Lazio: 1745.0,
-  PSV: 1730.0,
-  Feyenoord: 1720.0,
-  'Sparta Prague': 1680.0,
-  'AZ Alkmaar': 1690.0,
-  'Fenerbahçe': 1715.0,
-  'Manchester United': 1785.0,
-  'Dynamo Kyiv': 1670.0,
-  'Slavia Prague': 1685.0,
-  Lille: 1720.0,
-  Stuttgart: 1730.0,
-  'Eintracht Frankfurt': 1740.0,
-  Sevilla: 1725.0,
-  Valencia: 1710.0,
-  Espanyol: 1680.0,
-  'Leicester City': 1695.0,
-  'Nottingham Forest': 1705.0
-};
-
-// Compute match phase and minutes elapsed relative to kickoff
-const getMatchLifecycle = (kickoffIso: string) => {
-  const kickoffMs = new Date(kickoffIso).getTime();
-  const nowMs = Date.now();
-  const elapsedMinutes = (nowMs - kickoffMs) / (60 * 1000);
-
-  if (elapsedMinutes < 0) {
-    return { phase: 'PRE_MATCH' as const, elapsedMinutes: 0 };
-  } else if (elapsedMinutes <= 105) {
-    return { phase: 'IN_PLAY' as const, elapsedMinutes: Math.min(90, Math.max(1, elapsedMinutes)) };
-  } else {
-    return { phase: 'FINISHED' as const, elapsedMinutes: 90 };
-  }
-};
-
 export default function LiveSportsTicker({
-  fixtures: initialFixtures = DEFAULT_TICKER_FIXTURES,
+  fixtures: initialFixtures,
   className = ''
 }: LiveSportsTickerProps) {
-  // Hydration-safe state: formatting strictly computed on the client side
+  // Hydration-safe state: fixtures and timezone strictly initialized on the client side
+  // so static SSR output matches initial client hydration with zero mismatch.
   const [isClient, setIsClient] = useState(false);
   const [localTimeZone, setLocalTimeZone] = useState<string>('UTC');
-  const [fixtureData, setFixtureData] = useState<Fixture[]>(initialFixtures);
+  const [fixtureData, setFixtureData] = useState<Fixture[]>(initialFixtures ?? []);
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [isNavOpen, setIsNavOpen] = useState<boolean>(false);
   const navMenuRef = React.useRef<HTMLDivElement>(null);
@@ -153,16 +81,17 @@ export default function LiveSportsTicker({
     setIsClient(true);
   }, []);
 
-  // Automatically refresh fixtures if calendar day rolls over (or on custom initialFixtures change)
+  // Initialize daily fixtures on client mount and refresh if calendar day rolls over
   useEffect(() => {
-    // If custom fixtures were explicitly passed in, respect them
-    if (initialFixtures !== DEFAULT_TICKER_FIXTURES) {
+    if (initialFixtures) {
       setFixtureData(initialFixtures);
       return;
     }
 
     let active = true;
-    let currentDayKey = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    let currentDayKey = now.toISOString().slice(0, 10);
+    setFixtureData(generateDailyUpcomingFixtures(now));
 
     const checkDailyRollover = () => {
       const todayKey = new Date().toISOString().slice(0, 10);
@@ -174,7 +103,6 @@ export default function LiveSportsTicker({
       }
     };
 
-    // Check every minute for midnight date rollover
     const rolloverInterval = setInterval(checkDailyRollover, 60 * 1000);
 
     return () => {
@@ -183,81 +111,33 @@ export default function LiveSportsTicker({
     };
   }, [initialFixtures]);
 
-  // Dynamic EV fetcher connected to FastAPI engine
-  // Call policy:
-  // - Pre-match: 1 initial call on mount (+ gentle 15-min background poll if tab left open)
-  // - In-Play (0-105 min): 1 call every 15 minutes (~6 updates across 90 min)
-  // - Finished (>105 min): 0 calls (lifecycle ended)
+  // Dynamic EV fetcher synced with /fixtures via shared evaluateFixturesEv
+  const firstFixtureId = fixtureData[0]?.id;
+  const fixtureCount = fixtureData.length;
+
   useEffect(() => {
+    if (fixtureCount === 0) return;
+
     let isCancelled = false;
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
-
-    const evaluateFixture = async (fixture: Fixture): Promise<string | null> => {
-      const { phase, elapsedMinutes } = getMatchLifecycle(fixture.utc_timestamp);
-      if (phase === 'FINISHED') return fixture.ev || null;
-
-      // Extract or compute pre-match Elo differential
-      const homeElo = TEAM_ELO_BASELINE[fixture.home_team] || 1700.0;
-      const awayElo = TEAM_ELO_BASELINE[fixture.away_team] || 1700.0;
-      const eloDiff = Number((homeElo - awayElo).toFixed(2));
-
-      // Build model match state
-      const timeRatio = phase === 'IN_PLAY' ? Number((elapsedMinutes / 90).toFixed(3)) : 0.0;
-      const goalDiff = 0;
-      const possShare = 0.50;
-      const shotDiff = 0;
-
-      const payload = {
-        match_time_ratio: Math.min(1.0, Math.max(0.0, timeRatio)),
-        goal_differential: goalDiff,
-        team_A_possession_share: possShare,
-        shot_differential: shotDiff,
-        prematch_elo_diff: eloDiff,
-      };
-
-      try {
-        const response = await fetch(`${apiUrl}/calculate-edge?market_odds_decimal=2.10&bankroll=10000`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-
-        if (!response.ok) return fixture.ev || null;
-        const result = await response.json();
-        if (result && typeof result.expected_value_percent === 'number') {
-          const sign = result.expected_value_percent > 0 ? '+' : '';
-          return `${sign}${result.expected_value_percent.toFixed(1)}% EV`;
-        }
-      } catch {
-        // Silent network/offline fallback to pre-calibrated EV baseline
-      }
-      return fixture.ev || null;
-    };
+    const controller = new AbortController();
 
     const runEngineUpdates = async () => {
-      const updatedList = await Promise.all(
-        fixtureData.map(async (f) => {
-          const newEv = await evaluateFixture(f);
-          return newEv ? { ...f, ev: newEv } : f;
-        })
-      );
+      const updatedList = await evaluateFixturesEv(fixtureData, controller.signal);
       if (!isCancelled) {
         setFixtureData(updatedList);
       }
     };
 
-    // 1. Initial call on mount
     runEngineUpdates();
-
-    // 2. Moderate interval: 15 minutes (900,000 ms)
-    // Produces 6 evaluations across an entire 90-minute live fixture
     const intervalId = setInterval(runEngineUpdates, 15 * 60 * 1000);
 
     return () => {
       isCancelled = true;
+      controller.abort();
       clearInterval(intervalId);
     };
-  }, [fixtureData.length, fixtureData[0]?.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fixtureCount, firstFixtureId]);
 
   const isExactUtc = localTimeZone === 'UTC';
 
@@ -390,7 +270,8 @@ export default function LiveSportsTicker({
         {/* Left Ticker Label Pill - Interactive button */}
         <button
           type="button"
-          onClick={() => setIsExpanded(!isExpanded)}
+          onClick={() => setIsExpanded((prev) => !prev)}
+          aria-expanded={isExpanded}
           className="z-20 shrink-0 bg-slate-900/95 hover:bg-slate-850 border-r border-slate-800 px-3.5 py-2 flex items-center gap-2 shadow-[4px_0_12px_rgba(0,0,0,0.5)] cursor-pointer group/label transition-colors text-left"
           title={isExpanded ? 'Collapse list preview' : 'Click to drop down full fixtures preview'}
         >
@@ -433,16 +314,22 @@ export default function LiveSportsTicker({
           <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-8 bg-gradient-to-l from-slate-950 to-transparent z-10"></div>
 
           {/* Continuous scrolling container: duplicated list for infinite seamless loop */}
-          <div className="animate-marquee-scroll">
-            {/* Primary set */}
-            {fixtureData.map((fixture, idx) =>
-              renderFixtureCard(fixture, `primary-${fixture.id || idx}`)
-            )}
-            {/* Duplicate set for seamless continuous horizontal scroll */}
-            {fixtureData.map((fixture, idx) =>
-              renderFixtureCard(fixture, `duplicate-${fixture.id || idx}`)
-            )}
-          </div>
+          {fixtureData.length > 0 ? (
+            <div className="animate-marquee-scroll">
+              {/* Primary set */}
+              {fixtureData.map((fixture, idx) =>
+                renderFixtureCard(fixture, `primary-${fixture.id || idx}`)
+              )}
+              {/* Duplicate set for seamless continuous horizontal scroll */}
+              {fixtureData.map((fixture, idx) =>
+                renderFixtureCard(fixture, `duplicate-${fixture.id || idx}`)
+              )}
+            </div>
+          ) : (
+            <div className="px-4 py-2 font-mono text-xs text-slate-500 whitespace-nowrap">
+              Syncing live fixture telemetry &amp; edge calculations...
+            </div>
+          )}
         </div>
 
         {/* Right Action Navigation Dropdown Menu */}

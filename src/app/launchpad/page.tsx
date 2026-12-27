@@ -120,20 +120,27 @@ export default function LaunchpadPage() {
         const cleanOddsKey = oddsApiKey.trim();
         const cleanSportsKey = apiFootballKey.trim();
 
-        // 1. Fetch from The Odds API
-        const oddsUrl = `https://api.the-odds-api.com/v4/sports/soccer_epl/odds?apiKey=${cleanOddsKey}&regions=eu&markets=h2h&oddsFormat=decimal`;
-        const oddsPromise = fetch(oddsUrl)
-          .then((res) => (res.ok ? res.json() : null))
-          .catch(() => null);
+        // Short-circuit sample demo credentials to avoid unnecessary external API calls
+        if (cleanOddsKey.startsWith('demo_') || cleanSportsKey.startsWith('demo_')) {
+          if (!active) return;
+          setFixtures(FALLBACK_FIXTURES);
+          setSelectedFixture(FALLBACK_FIXTURES[0]);
+          return;
+        }
 
-        // 2. Fetch from API-Sports
-        const sportsHeaders = { 'x-apisports-key': cleanSportsKey };
-        const sportsUrlLive = `https://v3.football.api-sports.io/fixtures?league=39&season=2026&live=all`;
-        const sportsPromise = fetch(sportsUrlLive, { headers: sportsHeaders })
-          .then((res) => (res.ok ? res.json() : null))
-          .catch(() => null);
+        // Route live API discovery through same-origin server endpoint to avoid browser CORS blocks
+        const proxyResponse = await fetch('/api/v1/discover-fixtures', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            oddsApiKey: cleanOddsKey,
+            apiFootballKey: cleanSportsKey
+          })
+        });
 
-        const [oddsData, sportsData] = await Promise.all([oddsPromise, sportsPromise]);
+        const proxyPayload = proxyResponse.ok ? await proxyResponse.json() : null;
+        const oddsData = proxyPayload?.oddsData ?? null;
+        const sportsData = proxyPayload?.sportsData ?? null;
 
         if (!active) return;
 

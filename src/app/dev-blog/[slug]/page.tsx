@@ -145,13 +145,13 @@ export default async function ArticlePage({
               skipHtml={true}
               components={{
                 h1: ({ node, ...props }) => (
-                  <h1 className="text-2xl sm:text-3xl font-extrabold text-white mt-8 mb-4 border-b border-slate-800 pb-2" {...props} />
+                  <h2 className="text-2xl sm:text-3xl font-extrabold text-white mt-8 mb-4 border-b border-slate-800 pb-2" {...props} />
                 ),
                 h2: ({ node, ...props }) => (
-                  <h2 className="text-xl sm:text-2xl font-bold text-white mt-8 mb-3" {...props} />
+                  <h3 className="text-xl sm:text-2xl font-bold text-white mt-8 mb-3" {...props} />
                 ),
                 h3: ({ node, ...props }) => (
-                  <h3 className="text-lg sm:text-xl font-bold text-white mt-6 mb-2" {...props} />
+                  <h4 className="text-lg sm:text-xl font-bold text-white mt-6 mb-2" {...props} />
                 ),
                 p: ({ node, ...props }) => (
                   <p className="text-slate-300 leading-relaxed mb-4" {...props} />

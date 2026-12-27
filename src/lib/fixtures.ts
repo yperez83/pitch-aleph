@@ -84,6 +84,113 @@ const WEEKLY_SCHEDULE_TEMPLATES: Record<number, ScheduleTemplateItem[]> = {
   ]
 };
 
+export const TEAM_ELO_BASELINE: Record<string, number> = {
+  Arsenal: 1840.5,
+  'Manchester City': 1920.2,
+  'Real Madrid': 1910.8,
+  Barcelona: 1875.4,
+  'Bayern Munich': 1880.0,
+  'Borussia Dortmund': 1785.1,
+  'Inter Milan': 1830.2,
+  Juventus: 1770.6,
+  'Paris Saint-Germain': 1850.0,
+  Marseille: 1735.4,
+  Liverpool: 1865.7,
+  Chelsea: 1795.3,
+  'Atlético Madrid': 1820.0,
+  'Bayer Leverkusen': 1835.0,
+  'Aston Villa': 1765.0,
+  Tottenham: 1775.0,
+  'AC Milan': 1790.0,
+  Napoli: 1780.0,
+  Newcastle: 1760.0,
+  Monaco: 1745.0,
+  'Sporting CP': 1755.0,
+  Benfica: 1750.0,
+  Atalanta: 1765.0,
+  'RB Leipzig': 1770.0,
+  'Real Sociedad': 1740.0,
+  'Athletic Bilbao': 1750.0,
+  Roma: 1755.0,
+  Lazio: 1745.0,
+  PSV: 1730.0,
+  Feyenoord: 1720.0,
+  'Sparta Prague': 1680.0,
+  'AZ Alkmaar': 1690.0,
+  'Fenerbahçe': 1715.0,
+  'Manchester United': 1785.0,
+  'Dynamo Kyiv': 1670.0,
+  'Slavia Prague': 1685.0,
+  Lille: 1720.0,
+  Stuttgart: 1730.0,
+  'Eintracht Frankfurt': 1740.0,
+  Sevilla: 1725.0,
+  Valencia: 1710.0,
+  Espanyol: 1680.0,
+  'Leicester City': 1695.0,
+  'Nottingham Forest': 1705.0
+};
+
+const getMatchLifecycle = (kickoffIso: string) => {
+  const kickoffMs = new Date(kickoffIso).getTime();
+  const nowMs = Date.now();
+  const elapsedMinutes = (nowMs - kickoffMs) / (60 * 1000);
+
+  if (elapsedMinutes < 0) {
+    return { phase: 'PRE_MATCH' as const, elapsedMinutes: 0 };
+  } else if (elapsedMinutes <= 105) {
+    return { phase: 'IN_PLAY' as const, elapsedMinutes: Math.min(90, Math.max(1, elapsedMinutes)) };
+  } else {
+    return { phase: 'FINISHED' as const, elapsedMinutes: 90 };
+  }
+};
+
+export async function evaluateFixturesEv(
+  fixtures: Fixture[],
+  signal?: AbortSignal
+): Promise<Fixture[]> {
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
+
+  return Promise.all(
+    fixtures.map(async (fixture) => {
+      const { phase, elapsedMinutes } = getMatchLifecycle(fixture.utc_timestamp);
+      if (phase === 'FINISHED') return fixture;
+
+      const homeElo = TEAM_ELO_BASELINE[fixture.home_team] || 1700.0;
+      const awayElo = TEAM_ELO_BASELINE[fixture.away_team] || 1700.0;
+      const eloDiff = Number((homeElo - awayElo).toFixed(2));
+      const timeRatio = phase === 'IN_PLAY' ? Number((elapsedMinutes / 90).toFixed(3)) : 0.0;
+
+      const payload = {
+        match_time_ratio: Math.min(1.0, Math.max(0.0, timeRatio)),
+        goal_differential: 0,
+        team_A_possession_share: 0.50,
+        shot_differential: 0,
+        prematch_elo_diff: eloDiff,
+      };
+
+      try {
+        const response = await fetch(`${apiUrl}/calculate-edge?market_odds_decimal=2.10&bankroll=10000`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal,
+        });
+
+        if (!response.ok) return fixture;
+        const result = await response.json();
+        if (result && typeof result.expected_value_percent === 'number') {
+          const sign = result.expected_value_percent > 0 ? '+' : '';
+          return { ...fixture, ev: `${sign}${result.expected_value_percent.toFixed(1)}% EV` };
+        }
+      } catch {
+        // Silent abort/network fallback to baseline fixture
+      }
+      return fixture;
+    })
+  );
+}
+
 export const generateDailyUpcomingFixtures = (refDate = new Date()): Fixture[] => {
   const dayIndex = refDate.getUTCDay();
   const dayKey = refDate.toISOString().slice(0, 10);

@@ -7,7 +7,7 @@ export const OPENAPI_SPEC = {
       'Public RESTful API for Pitch Aleph. Exposes programmatic access to the Data Vault matches, 1,000-Match Backtest ledger, and the mathematical Bet Simulator engine. Note: This environment operates as an interactive sandbox/demo; create, update, and delete mutations persist in-memory for the active runtime instance.',
     contact: {
       name: 'Pitch Aleph Engineering',
-      url: 'https://pitchaleph.com'
+      url: 'https://www.pitchaleph.com'
     }
   },
   servers: [
@@ -39,6 +39,20 @@ export const OPENAPI_SPEC = {
             properties: {
               code: { type: 'string', example: 'UNAUTHORIZED' },
               message: { type: 'string', example: 'API Key is missing or invalid.' },
+              details: { type: 'string' }
+            },
+            required: ['code', 'message']
+          }
+        }
+      },
+      ServerErrorResponse: {
+        type: 'object',
+        properties: {
+          error: {
+            type: 'object',
+            properties: {
+              code: { type: 'string', example: 'INTERNAL_SERVER_ERROR' },
+              message: { type: 'string', example: 'Unexpected server error while processing request.' },
               details: { type: 'string' }
             },
             required: ['code', 'message']
@@ -100,7 +114,10 @@ export const OPENAPI_SPEC = {
         type: 'object',
         properties: {
           trade: { type: 'integer', example: 1 },
-          bankroll: { type: 'number', example: 9906 }
+          bankroll: { type: 'number', example: 9900.0 },
+          pnl: { type: 'number', example: -100.0 },
+          matchId: { type: 'string', example: '3901200' },
+          minute: { type: 'integer', example: 19 }
         },
         required: ['trade', 'bankroll']
       },
@@ -197,7 +214,7 @@ export const OPENAPI_SPEC = {
           },
           '500': {
             description: 'Internal server error',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ServerErrorResponse' } } }
           }
         }
       },
@@ -238,7 +255,7 @@ export const OPENAPI_SPEC = {
           },
           '500': {
             description: 'Internal server error',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ServerErrorResponse' } } }
           }
         }
       }
@@ -281,7 +298,7 @@ export const OPENAPI_SPEC = {
           },
           '500': {
             description: 'Internal server error',
-            content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/ServerErrorResponse' } } }
           }
         }
       },
@@ -376,12 +393,12 @@ export const OPENAPI_SPEC = {
     '/backtest': {
       get: {
         summary: 'Get backtest P&L ledger',
-        description: 'Returns the trade-by-trade cumulative bankroll performance ledger across 522 executions.',
+        description: 'Returns the trade-by-trade cumulative bankroll performance ledger for PitchAleph v1.2.1 Smart Engine across 1,884 executions (197 matches).',
         parameters: [
           {
             name: 'limit',
             in: 'query',
-            description: 'Number of trade records to return (default: all 522 trades)',
+            description: 'Number of trade records to return (default: full 1,885-point ledger from trade 0 to 1,884)',
             schema: { type: 'integer', example: 50 }
           }
         ],
@@ -394,9 +411,9 @@ export const OPENAPI_SPEC = {
                   type: 'object',
                   properties: {
                     success: { type: 'boolean', example: true },
-                    count: { type: 'integer', example: 522 },
+                    count: { type: 'integer', example: 1885 },
                     initialBankroll: { type: 'number', example: 10000 },
-                    currentBankroll: { type: 'number', example: 38450 },
+                    currentBankroll: { type: 'number', example: 145614.82 },
                     data: {
                       type: 'array',
                       items: { $ref: '#/components/schemas/BacktestTrade' }

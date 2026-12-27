@@ -21,7 +21,10 @@ export interface MatchCaseStudy {
   metrics: {
     liveIngestCycles: number;
     peakEdgePercent: number;
+    peakEdgeNote: string;
     drawSimplexPercent: number;
+    drawSimplexLabel: string;
+    drawSimplexNote: string;
     netPnL: number;
     netRoiPercent: number;
     totalCapitalDeployed: number;
@@ -98,7 +101,10 @@ const CASE_STUDIES: MatchCaseStudy[] = [
     metrics: {
       liveIngestCycles: 37,
       peakEdgePercent: 31.49,
+      peakEdgeNote: "Captured on Sky Bet latency at 27'.",
       drawSimplexPercent: 12.4,
+      drawSimplexLabel: 'Terminal Draw Mass',
+      drawSimplexNote: "Simplex mass at minute 83' (2–0).",
       netPnL: 1500.0,
       netRoiPercent: 100.0,
       totalCapitalDeployed: 1500.0,
@@ -218,7 +224,10 @@ const CASE_STUDIES: MatchCaseStudy[] = [
     metrics: {
       liveIngestCycles: 42,
       peakEdgePercent: 75.3,
+      peakEdgeNote: "Captured at 88' on Coolbet (8.50).",
       drawSimplexPercent: 74.2,
+      drawSimplexLabel: 'Peak Draw Mass',
+      drawSimplexNote: 'Simplex shield mass during 1–1 deadlock.',
       netPnL: 11206.51,
       netRoiPercent: 75.31,
       totalCapitalDeployed: 14881.42,
@@ -368,7 +377,10 @@ const CASE_STUDIES: MatchCaseStudy[] = [
     metrics: {
       liveIngestCycles: 50,
       peakEdgePercent: 61.01,
+      peakEdgeNote: "Captured at 78' on stale feed.",
       drawSimplexPercent: 55.27,
+      drawSimplexLabel: 'Peak Draw Mass',
+      drawSimplexNote: "Simplex hedge mass at minute 69'.",
       netPnL: 901.25,
       netRoiPercent: 90.13,
       totalCapitalDeployed: 1000.0,
@@ -491,7 +503,10 @@ const CASE_STUDIES: MatchCaseStudy[] = [
     metrics: {
       liveIngestCycles: 51,
       peakEdgePercent: 28.21,
+      peakEdgeNote: "Captured on Ipswich at minute 52'.",
       drawSimplexPercent: 90.48,
+      drawSimplexLabel: 'Terminal Draw Mass',
+      drawSimplexNote: "Simplex mass at minute 88'.",
       netPnL: 369.25,
       netRoiPercent: 24.62,
       totalCapitalDeployed: 1500.0,

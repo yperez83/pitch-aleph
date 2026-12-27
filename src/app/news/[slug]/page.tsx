@@ -173,24 +173,30 @@ export default async function CaseStudyDetailPage({ params }: PageProps) {
               <div className="text-4xl font-black text-emerald-400">+{study.metrics.peakEdgePercent.toFixed(1)}%</div>
               <div className="text-xs font-bold text-slate-200 mt-2">Peak Statistical Edge</div>
               <div className="text-[11px] text-slate-400 mt-1 leading-snug">
-                {study.homeTeam === 'Chelsea FC' ? 'Captured at 78\' on stale feed.' : 'Captured on Ipswich at minute 52\'.'}
+                {study.metrics.peakEdgeNote}
               </div>
             </div>
 
             <div className="p-5 rounded-2xl bg-slate-900/70 border border-slate-800/80 shadow-inner">
               <div className="text-4xl font-black text-cyan-400">{study.metrics.drawSimplexPercent.toFixed(1)}%</div>
               <div className="text-xs font-bold text-slate-200 mt-2">
-                {study.homeTeam === 'Chelsea FC' ? 'Peak Draw Mass' : 'Terminal Draw Mass'}
+                {study.metrics.drawSimplexLabel}
               </div>
               <div className="text-[11px] text-slate-400 mt-1 leading-snug">
-                {study.homeTeam === 'Chelsea FC' ? 'Simplex hedge mass at minute 69\'.' : 'Simplex mass at minute 88\'.'}
+                {study.metrics.drawSimplexNote}
               </div>
             </div>
 
             <div className="p-5 rounded-2xl bg-slate-900/70 border border-slate-800/80 shadow-inner">
-              <div className="text-4xl font-black text-emerald-400">+${study.metrics.netPnL.toFixed(0)}</div>
-              <div className="text-xs font-bold text-slate-200 mt-2">Net Match PnL</div>
-              <div className="text-[11px] text-slate-400 mt-1 leading-snug">Net return after 5% exchange deduction.</div>
+              <div className="text-4xl font-black text-emerald-400">
+                +${(ledger ? ledger.realizedProfitSmart : study.metrics.netPnL).toLocaleString('en-US', { maximumFractionDigits: 0 })}
+              </div>
+              <div className="text-xs font-bold text-slate-200 mt-2">v1.2.1 Smart Net PnL</div>
+              <div className="text-[11px] text-slate-400 mt-1 leading-snug">
+                {ledger && Math.abs(ledger.realizedProfitSmart - study.metrics.netPnL) > 1
+                  ? `v1.2 Naive trace: +$${study.metrics.netPnL.toLocaleString('en-US', { maximumFractionDigits: 0 })}.`
+                  : 'Net return after market friction.'}
+              </div>
             </div>
           </div>
 
@@ -207,7 +213,7 @@ export default async function CaseStudyDetailPage({ params }: PageProps) {
 
         {/* 3. Executive Summary & Core Telemetry */}
         <section className="space-y-4">
-          <h2 className="text-2xl font-bold text-white">1. Executive Summary & Core Telemetry</h2>
+          <h2 className="text-2xl font-bold text-white">Executive Summary &amp; Core Telemetry</h2>
           <p className="text-slate-300 text-sm sm:text-base leading-relaxed">
             {study.summary}
           </p>
@@ -278,7 +284,11 @@ export default async function CaseStudyDetailPage({ params }: PageProps) {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Left Column: Ledger */}
             <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800/80 space-y-5">
-              <h3 className="font-bold text-white text-base">Execution Settlement Ledger</h3>
+              <h3 className="font-bold text-white text-base">
+                {ledger && Math.abs(ledger.realizedProfitSmart - study.metrics.netPnL) > 1
+                  ? 'Execution Settlement Ledger (v1.2 Telemetry Trace)'
+                  : 'Execution Settlement Ledger'}
+              </h3>
 
               <div className="space-y-4 font-mono text-xs divide-y divide-slate-800/70">
                 {study.ledger.map((trade, idx) => (
@@ -335,7 +345,9 @@ export default async function CaseStudyDetailPage({ params }: PageProps) {
           {/* Status (Left) */}
           <div className="flex items-center gap-2 font-mono text-xs text-slate-400 whitespace-nowrap shrink-0">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            <span>Settled &amp; Reconciled (+{study.metrics.netRoiPercent.toFixed(2)}% ROI)</span>
+            <span>
+              Settled &amp; Reconciled (+{(ledger ? ledger.matchRoiPctSmart : study.metrics.netRoiPercent).toFixed(2)}% v1.2.1 Smart ROI)
+            </span>
           </div>
 
           {/* Navigation Action (Right) */}

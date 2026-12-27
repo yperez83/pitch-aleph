@@ -80,7 +80,7 @@ export default function PortfolioBottomTicker({
 
             {/* Record */}
             <div className="flex items-center gap-1 text-cyan-400 font-bold pl-2 border-l border-[#222]">
-              <span>{summary.profitableMatches}W-0L</span>
+              <span>{summary.profitableMatches}W-{summary.totalMatches - summary.profitableMatches}L</span>
             </div>
           </div>
 

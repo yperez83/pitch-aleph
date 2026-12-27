@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { Fixture, generateDailyUpcomingFixtures } from '@/lib/fixtures';
+import { Fixture, generateDailyUpcomingFixtures, evaluateFixturesEv } from '@/lib/fixtures';
 
 export default function FixturesClient() {
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
@@ -16,7 +16,21 @@ export default function FixturesClient() {
     } catch {
       // fallback to UTC
     }
-    setFixtures(generateDailyUpcomingFixtures());
+    const baseFixtures = generateDailyUpcomingFixtures();
+    setFixtures(baseFixtures);
+
+    let cancelled = false;
+    const controller = new AbortController();
+    evaluateFixturesEv(baseFixtures, controller.signal).then((evaluated) => {
+      if (!cancelled) {
+        setFixtures(evaluated);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, []);
 
   const leagues = ['ALL', ...Array.from(new Set(fixtures.map(f => f.league || 'Other')))];

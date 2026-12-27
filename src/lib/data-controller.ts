@@ -1,5 +1,5 @@
 import vaultIndex from '../vault_index.json';
-import backtestChartData from '../backtest_chart_data.json';
+import backtestChartData from '../equity_curve_v1.2.1_smart.json';
 import { MatchVaultItem, BacktestTrade, SimulationParams, SimulationResult } from './types';
 
 // In-memory collection of matches initialized from vault_index.json

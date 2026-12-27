@@ -6,10 +6,19 @@ import VAULT_MATCHES_V10 from './vault_index.json';
 import VAULT_CASES_26 from './data_vault_26_cases.json';
 import CHART_DATA_V12 from './equity_curve_v1.2_oos.json';
 import { BACKTEST_MODELS } from './lib/backtestData';
+import { TEAM_ELO_BASELINE } from './lib/fixtures';
 import LiveSportsTicker from './components/LiveSportsTicker';
 
 // Legacy v1.0 Vault matches alias
 const VAULT_MATCHES = VAULT_MATCHES_V10;
+const SPATIAL_VAULT_IDS = new Set(VAULT_MATCHES_V10.map(m => String(m.id)));
+
+const getVaultTournamentLabel = (dateStr) => {
+  if (!dateStr) return 'StatsBomb Open Data';
+  if (dateStr.startsWith('2018-06') || dateStr.startsWith('2018-07')) return 'FIFA World Cup 2018';
+  if (dateStr.startsWith('2022-11') || dateStr.startsWith('2022-12')) return 'FIFA World Cup 2022';
+  return 'StatsBomb Open Data';
+};
 
 const VAULT_PASS_COUNT_V10 = VAULT_MATCHES_V10.filter(m => m.status === 'PASS').length;
 const VAULT_FAIL_COUNT_V10 = VAULT_MATCHES_V10.filter(m => m.status === 'FAIL').length;
@@ -699,14 +708,16 @@ const parseRoute = (hashString) => {
 };
 
 export default function App() {
-  const initialRoute = parseRoute(typeof window !== 'undefined' ? window.location.hash : '');
-  const [activeCase, setActiveCase] = useState(initialRoute.activeCase);
-  const [showVaultModal, setShowVaultModal] = useState(initialRoute.showVaultModal);
-  const [activeVaultMatch, setActiveVaultMatch] = useState(initialRoute.activeVaultMatch);
+  // Hydration-safe defaults: sync hash route on client mount to prevent SSR/client mismatch (#418)
+  const [activeCase, setActiveCase] = useState(null);
+  const [showVaultModal, setShowVaultModal] = useState(false);
+  const [activeVaultMatch, setActiveVaultMatch] = useState(null);
   const [activeStep, setActiveStep] = useState(1);
   const [matchData, setMatchData] = useState([]);
   const [matchDataLoading, setMatchDataLoading] = useState(false);
   const [matchDataError, setMatchDataError] = useState(null);
+  const [customFixtureSim, setCustomFixtureSim] = useState(null);
+  const edgeCalcRef = useRef(null);
   
   const [calcStake, setCalcStake] = useState(1000);
   const [calcCase, setCalcCase] = useState('ksa');
@@ -812,7 +823,8 @@ export default function App() {
     manualMinuteRef.current = null;
     setMatchDataError(null);
     if (route.activeCase && route.activeCase !== '1k_sim' && route.activeCase !== 'vault') {
-      setMatchDataLoading(true);
+      const hasSpatialStream = !route.activeCase.startsWith('vault_') || SPATIAL_VAULT_IDS.has(route.activeCase.replace('vault_', ''));
+      setMatchDataLoading(hasSpatialStream);
       setMatchData([]);
     } else {
       setMatchDataLoading(false);
@@ -841,12 +853,80 @@ export default function App() {
 
   // Listen to popstate and hashchange to enable browser back / forward navigation
   useEffect(() => {
+    // Sync initial hash route after hydration via microtask to avoid SSR mismatch (#418) and cascading effect renders
+    let cancelled = false;
+    if (window.location.hash && window.location.hash !== '#/' && window.location.hash !== '#') {
+      queueMicrotask(() => {
+        if (!cancelled) {
+          applyRoute(parseRoute(window.location.hash));
+        }
+      });
+    }
+
     if (!window.history.state?.app) {
+      const preservedUrl = `${window.location.pathname}${window.location.search}${window.location.hash || '#/'}`;
       window.history.replaceState(
         { app: 'pitch-aleph', depth: 0 },
         '',
-        window.location.hash || '#/'
+        preservedUrl
       );
+    }
+
+    // Handle deep links from /fixtures or ticker (?home=...&away=...)
+    const params = new URLSearchParams(window.location.search);
+    const home = params.get('home');
+    const away = params.get('away');
+    if (home && away) {
+      const homeElo = TEAM_ELO_BASELINE[home] || 1700.0;
+      const awayElo = TEAM_ELO_BASELINE[away] || 1700.0;
+      const eloDiff = Number((homeElo - awayElo).toFixed(2));
+      const controller = new AbortController();
+
+      fetch('/calculate-edge?market_odds_decimal=2.10&bankroll=10000', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          match_time_ratio: 0.0,
+          goal_differential: 0,
+          team_A_possession_share: 0.5,
+          shot_differential: 0,
+          prematch_elo_diff: eloDiff
+        }),
+        signal: controller.signal
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data) {
+            setCustomFixtureSim({
+              home,
+              away,
+              eloDiff,
+              winProb: (data.model_win_probability * 100).toFixed(1),
+              impliedProb: (data.market_implied_probability * 100).toFixed(1),
+              evPct: data.expected_value_percent,
+              kellyFraction: data.quarter_kelly_fraction,
+              status: data.status
+            });
+            setTimeout(() => {
+              edgeCalcRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }, 150);
+          }
+        })
+        .catch(() => {
+          // Ignore aborted deep-link preview
+        });
+
+      const handleLocationChange = () => {
+        applyRoute(parseRoute(window.location.hash));
+      };
+      window.addEventListener('popstate', handleLocationChange);
+      window.addEventListener('hashchange', handleLocationChange);
+      return () => {
+        cancelled = true;
+        controller.abort();
+        window.removeEventListener('popstate', handleLocationChange);
+        window.removeEventListener('hashchange', handleLocationChange);
+      };
     }
 
     const handleLocationChange = () => {
@@ -856,6 +936,7 @@ export default function App() {
     window.addEventListener('popstate', handleLocationChange);
     window.addEventListener('hashchange', handleLocationChange);
     return () => {
+      cancelled = true;
       window.removeEventListener('popstate', handleLocationChange);
       window.removeEventListener('hashchange', handleLocationChange);
     };
@@ -877,6 +958,16 @@ export default function App() {
     if (!activeCase || activeCase === '1k_sim' || activeCase === 'vault') return;
     // Reset scrubber ref on case switch (state is reset via button onClick handlers)
     manualMinuteRef.current = null;
+
+    // Skip fetching spatial coordinate JSON for v1.2 taxonomy cases without exported pitch streams
+    // (applyRoute already resets matchData/loading/error state cleanly)
+    if (activeCase.startsWith('vault_')) {
+      const vaultId = activeCase.replace('vault_', '');
+      if (!SPATIAL_VAULT_IDS.has(vaultId)) {
+        return;
+      }
+    }
+
     const files = {
       '2022': '/match_data.json',
       '2018': '/match_data_2018.json',
@@ -1078,15 +1169,16 @@ export default function App() {
 
     return (
       <div className="min-h-screen bg-slate-950 font-sans text-white relative p-6 sm:p-8 md:p-16 overflow-y-auto">
-        <button
-          onClick={() => navigateBack('#/')}
-          className="fixed top-6 left-6 z-50 text-slate-400 hover:text-white font-mono text-sm flex items-center gap-2 bg-slate-900/90 px-4 py-2 rounded-full border border-slate-700 transition-all cursor-pointer backdrop-blur-sm"
-        >
-          <IconArrowLeft className="w-4 h-4" />
-          <span>RETURN TO TERMINAL</span>
-        </button>
-
-        <div className="max-w-5xl mx-auto mt-12">
+        <div className="max-w-5xl mx-auto">
+          <div className="mb-6">
+            <button
+              onClick={() => navigateBack('#/')}
+              className="text-slate-400 hover:text-white font-mono text-sm inline-flex items-center gap-2 bg-slate-900/90 px-4 py-2 rounded-full border border-slate-700 hover:border-slate-500 transition-all cursor-pointer backdrop-blur-sm"
+            >
+              <IconArrowLeft className="w-4 h-4" />
+              <span>RETURN TO TERMINAL</span>
+            </button>
+          </div>
           {/* Header */}
           <div className="mb-8 border-b border-slate-800 pb-8">
             <div className="flex items-center gap-2 mb-3">
@@ -1430,11 +1522,14 @@ export default function App() {
             Level the playing field. Our proprietary model is trained and updated on millions of data points to reveal the hidden edge in every game.<br className="hidden sm:inline" /> Turn unpredictable games into steady growth with a data-powered system built to limit loss and statistically increase profitability.
           </p>
           <div className="mb-6 md:mb-8 flex items-center gap-2">
-            <span className="text-xs sm:text-sm font-mono font-bold tracking-wider uppercase text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-3.5 py-1.5 rounded-full flex items-center gap-2">
+            <a
+              href="/launchpad"
+              className="text-xs sm:text-sm font-mono font-bold tracking-wider uppercase text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 hover:border-emerald-400/60 px-4 py-1.5 rounded-full inline-flex items-center gap-2 transition-all shadow-sm hover:shadow-emerald-500/20 no-underline"
+            >
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
               <span>Launch Your Secret Weapon</span>
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-            </span>
+              <span className="text-[11px]">→</span>
+            </a>
           </div>
 
           {/* ─── CLOUD ARCHITECTURE & DATA VAULT SECTION ─── */}
@@ -1733,13 +1828,15 @@ export default function App() {
                               </div>
                               <div className="text-[10px] text-slate-500">{c.decision_minute}</div>
                             </div>
-                            <span
-                              title="Validated under v1.2 Out-of-Sample Protocol"
-                              className="px-3 py-1.5 rounded-lg bg-slate-900/90 text-slate-400 font-mono text-xs font-medium border border-slate-800 select-none flex items-center gap-1.5 cursor-default"
+                            <button
+                              type="button"
+                              onClick={() => navigate('#/vault/' + c.match_id)}
+                              title="Inspect v1.2 Out-of-Sample Case Telemetry"
+                              className="px-3.5 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500 text-emerald-400 hover:text-slate-950 font-mono text-xs font-bold border border-emerald-500/30 transition-all flex items-center gap-1.5 cursor-pointer"
                             >
-                              <span className="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
-                              <span>Validated</span>
-                            </span>
+                              <span>Inspect</span>
+                              <span>→</span>
+                            </button>
                           </div>
                         </div>
                       ))
@@ -1810,7 +1907,40 @@ export default function App() {
           )}
 
           {/* ─── RESTORED BET SIMULATOR: THE PITCHALEPH EDGE CALCULATOR (24 SCENARIOS) ─── */}
-          <div className="w-full bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-6 md:p-8 text-left shadow-2xl mb-8">
+          <div ref={edgeCalcRef} className="w-full bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-6 md:p-8 text-left shadow-2xl mb-8">
+            {customFixtureSim && (
+              <div className="mb-6 p-4 rounded-xl bg-emerald-950/30 border border-emerald-500/40 font-mono text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-emerald-400 font-bold uppercase tracking-wider text-[10px]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                    <span>Fixture Deep-Link Simulation (2.10 Decimal Baseline)</span>
+                  </div>
+                  <div className="text-sm sm:text-base font-bold text-white">
+                    {customFixtureSim.home} vs {customFixtureSim.away}
+                    <span className="ml-2 text-xs text-slate-400 font-normal">
+                      (Elo Δ: {customFixtureSim.eloDiff > 0 ? '+' : ''}{customFixtureSim.eloDiff})
+                    </span>
+                  </div>
+                  <div className="text-slate-300 flex flex-wrap gap-x-4 gap-y-1">
+                    <span>True Win Prob: <strong className="text-emerald-400">{customFixtureSim.winProb}%</strong></span>
+                    <span>Market Implied: <strong className="text-slate-200">{customFixtureSim.impliedProb}%</strong></span>
+                    <span>Edge: <strong className={customFixtureSim.evPct > 0 ? 'text-emerald-400' : 'text-amber-400'}>
+                      {customFixtureSim.evPct > 0 ? '+' : ''}{customFixtureSim.evPct}% EV
+                    </strong></span>
+                    <span>Quarter-Kelly Stake (on ${calcStake.toLocaleString()}): <strong className="text-cyan-400">
+                      ${Math.min(500, Math.round(customFixtureSim.kellyFraction * calcStake * 100) / 100).toLocaleString()}
+                    </strong></span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCustomFixtureSim(null)}
+                  className="self-start sm:self-center px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-700 text-[11px] cursor-pointer shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2">
               <h2 className="text-lg sm:text-xl md:text-2xl font-bold text-white">
                 The PitchAleph Edge Calculator (Bet Simulator)
@@ -2249,7 +2379,7 @@ export default function App() {
                       {activeVaultMatch.status === 'PASS' ? 'ALPHA TRIGGER: PASS' : 'RISK FILTER: FAIL'}
                     </span>
                     <span className="text-slate-400 font-mono text-xs">
-                      {activeVaultMatch.date} • FIFA World Cup 2022
+                      {activeVaultMatch.date} • {getVaultTournamentLabel(activeVaultMatch.date)}
                     </span>
                   </div>
                   <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold mb-3 text-white">
@@ -2359,6 +2489,81 @@ def compute_continuous_threat(event_stream):
 
         {/* Canvas panel */}
         <div className={`${showCanvas ? 'flex' : 'hidden'} md:flex h-[70vw] md:h-full w-full bg-slate-950 relative border-t md:border-t-0 md:border-l border-slate-800`}>
+          {activeCase?.startsWith('vault_') && activeVaultMatch && !SPATIAL_VAULT_IDS.has(String(activeVaultMatch.id)) ? (
+            <div className="w-full h-full flex flex-col items-center justify-center p-6 sm:p-10 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-emerald-950/20 via-slate-950 to-slate-950 font-mono overflow-y-auto">
+              <div className="w-full max-w-lg rounded-2xl bg-slate-900/80 border border-slate-800 p-6 sm:p-8 shadow-2xl space-y-6">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-4">
+                  <div>
+                    <div className="text-[10px] uppercase tracking-widest text-emerald-400 font-bold mb-1">
+                      v1.2 Out-of-Sample Validated Telemetry
+                    </div>
+                    <h2 className="text-xl sm:text-2xl font-extrabold text-white font-sans">
+                      {activeVaultMatch.case_letter ? `Case ${activeVaultMatch.case_letter}: ` : ''}{activeVaultMatch.title}
+                    </h2>
+                    <div className="text-xs text-slate-400 mt-1">
+                      {activeVaultMatch.date} • Match #{activeVaultMatch.id}
+                    </div>
+                  </div>
+                  <span className={`px-3 py-1 rounded-full text-xs font-bold border shrink-0 ${
+                    activeVaultMatch.status === 'PASS'
+                      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/40'
+                      : 'bg-red-500/15 text-red-400 border-red-500/40'
+                  }`}>
+                    {activeVaultMatch.status}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800">
+                    <div className="text-[10px] text-slate-500 uppercase">ARCHETYPE</div>
+                    <div className="text-sm font-bold text-cyan-400 mt-1">
+                      {activeVaultMatch.archetype || 'Portfolio Benchmark'}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800">
+                    <div className="text-[10px] text-slate-500 uppercase">MODEL EDGE</div>
+                    <div className={`text-sm font-bold mt-1 ${activeVaultMatch.status === 'PASS' ? 'text-emerald-400' : 'text-amber-400'}`}>
+                      {activeVaultMatch.ev || 'N/A'}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800">
+                    <div className="text-[10px] text-slate-500 uppercase">DECISION WINDOW</div>
+                    <div className="text-sm font-bold text-white mt-1">
+                      {activeVaultMatch.minute || "75' Decision"}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800">
+                    <div className="text-[10px] text-slate-500 uppercase">ZERO-STAKE RATIO</div>
+                    <div className="text-sm font-bold text-slate-200 mt-1">
+                      {typeof activeVaultMatch.zero_stake_ratio === 'number'
+                        ? `${(activeVaultMatch.zero_stake_ratio * 100).toFixed(1)}%`
+                        : 'Calibrated'}
+                    </div>
+                  </div>
+                </div>
+
+                {typeof activeVaultMatch.zero_stake_ratio === 'number' && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-slate-400">
+                      <span>Capital Preservation Hold Rate</span>
+                      <span className="text-emerald-400 font-bold">{(activeVaultMatch.zero_stake_ratio * 100).toFixed(1)}% Withheld</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-emerald-500 to-cyan-400 rounded-full"
+                        style={{ width: `${Math.min(100, Math.max(0, activeVaultMatch.zero_stake_ratio * 100))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-xs text-slate-400 font-sans leading-relaxed border-t border-slate-800 pt-4">
+                  This match belongs to the held-out 26-Case v1.2 Portfolio Taxonomy. Granular 2D spatial coordinate playback is archived for the 20 legacy v1.0 sample matches and 4 core World Cup studies; full quantitative screening telemetry is validated above.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
           <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
 
           {/* Loading / Error fallback overlays */}
@@ -2437,6 +2642,8 @@ def compute_continuous_threat(event_stream):
               <span>{caseTimeLimit}'</span>
             </div>
           </div>
+            </>
+          )}
         </div>
 
       </div>
