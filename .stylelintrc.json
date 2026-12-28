@@ -1,0 +1,23 @@
+{
+  "extends": ["stylelint-config-standard"],
+  "ignoreFiles": ["dist/**", ".next/**", "node_modules/**"],
+  "rules": {
+    "import-notation": "string",
+    "at-rule-no-unknown": [
+      true,
+      {
+        "ignoreAtRules": [
+          "config",
+          "theme",
+          "apply",
+          "layer",
+          "source",
+          "utility",
+          "variant",
+          "custom-variant",
+          "plugin"
+        ]
+      }
+    ]
+  }
+}

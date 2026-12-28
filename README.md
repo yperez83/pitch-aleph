@@ -31,6 +31,7 @@ PitchAleph 1.2 is indexed on the Hugging Face Hub as an open-weights, calibrated
 - **Architecture**: XGBoost Multi-Class Gradient Booster + Isotonic Calibration (`FrozenEstimator`)
 - **Validation Log Loss**: 0.7640 (80/20 match-stratified split on 1,000 matches / 91,000 temporal states)
 - **Zero-Auth Quickstart**:
+
 ```python
 from huggingface_hub import hf_hub_download
 import joblib
@@ -80,7 +81,7 @@ Pitch Aleph exposes a public RESTful API powered by Next.js Serverless Route Han
 ### Endpoints Overview
 
 | Method | Endpoint | Description | Auth Required |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `GET` | `/api/docs` | Interactive Swagger UI API documentation | No |
 | `GET` | `/api/openapi.json` | OpenAPI 3.0.3 specification document | No |
 | `GET` | `/api/v1/matches` | List Data Vault matches with optional status/search filters | Yes |
@@ -92,7 +93,9 @@ Pitch Aleph exposes a public RESTful API powered by Next.js Serverless Route Han
 | `POST` | `/api/v1/simulate` | Run mathematical bet simulator against Pitch Aleph models | Yes |
 
 ### Authentication
+
 Authenticate requests using the `x-api-key` header or standard HTTP `Authorization: Bearer <token>`:
+
 ```bash
 # Using x-api-key header
 curl -H "x-api-key: aleph_demo_key_2026" https://pitchaleph.com/api/v1/matches
